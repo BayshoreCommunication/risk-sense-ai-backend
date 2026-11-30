@@ -66,6 +66,8 @@ export function reconstruct(entries: AuditEntryLike[]): Reconstruction {
   };
   const missing = new Set<string>();
   const timeline: TimelineStep[] = [];
+  // FR-18 applies to computed scores only: a fired hard rule decides the outcome even at score 0 (scoring/compute.ts).
+  let ruleFired = false;
   const sorted = [...entries].sort((a, b) => a.seq - b.seq);
 
   for (const e of sorted) {
@@ -109,9 +111,11 @@ export function reconstruct(entries: AuditEntryLike[]): Reconstruction {
       case 'assessment.rules_evaluated':
         if (Array.isArray(p.fired)) {
           state.rules = { fired: p.fired, winner: str(p.winner) };
+          ruleFired = state.rules.winner !== null;
           step.summary = state.rules.winner ? `Hard rule fired: ${state.rules.winner}` : `Rules evaluated, none fired`;
         } else {
           state.rules = { fired: [], winner: null };
+          ruleFired = (num(p.fired) ?? 0) > 0;
           missing.add('rules');
           step.summary = `Rules evaluated (${num(p.fired) ?? 0} fired; details not logged on this plan)`;
         }
@@ -126,12 +130,15 @@ export function reconstruct(entries: AuditEntryLike[]): Reconstruction {
       case 'assessment.recommended':
         state.classification = str(p.classification);
         state.confidence = num(p.confidence);
-        if ('ruleDriven' in p) state.ruleDriven = Boolean(p.ruleDriven);
+        if ('ruleDriven' in p) {
+          state.ruleDriven = Boolean(p.ruleDriven);
+          ruleFired = state.ruleDriven;
+        }
         if ('recommendedAction' in p) state.recommendedAction = str(p.recommendedAction);
         else missing.add('recommendedAction');
         if ('explanation' in p) state.explanation = str(p.explanation);
         else missing.add('explanation');
-        state.status = state.score === 0 ? 'error_review' : 'awaiting_decision';
+        state.status = state.score === 0 && !ruleFired ? 'error_review' : 'awaiting_decision';
         step.summary = `Recommended ${state.classification} (confidence ${state.confidence}%${state.ruleDriven ? ', rule-driven' : ''})`;
         break;
       case 'decision.recorded': {

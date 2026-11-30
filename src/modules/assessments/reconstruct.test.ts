@@ -158,4 +158,20 @@ describe('reconstruction from the audit log [FR-26, FR-30, SEC-07]', () => {
     expect(r.state).toMatchObject({ personaKey: 'p', openingText: 'hello', scenarioKey: 's', scenarioSource: 'default', status: 'in_progress' });
     expect(r.completeness).toBe('full');
   });
+
+  it('pure reconstruct(): a score of 0 is error review only when no hard rule fired, as on submit [FR-17, FR-18]', () => {
+    const scoredZero = (rules: Record<string, unknown>, recommended: Record<string, unknown>) =>
+      reconstruct([
+        { seq: 1, action: 'assessment.rules_evaluated', payload: rules },
+        { seq: 2, action: 'assessment.scored', payload: { score: 0, classification: 'monitor_only' } },
+        { seq: 3, action: 'assessment.recommended', payload: recommended },
+      ]).state.status;
+
+    // PAID full payloads.
+    expect(scoredZero({ fired: ['regulator_notified'], winner: 'regulator_notified' }, { classification: 'issue', confidence: 90, ruleDriven: true })).toBe('awaiting_decision');
+    expect(scoredZero({ fired: [], winner: null }, { classification: 'monitor_only', confidence: 90, ruleDriven: false })).toBe('error_review');
+    // FREE minimal payloads: only the fired count is logged.
+    expect(scoredZero({ fired: 1 }, { classification: 'issue', confidence: 90 })).toBe('awaiting_decision');
+    expect(scoredZero({ fired: 0 }, { classification: 'monitor_only', confidence: 90 })).toBe('error_review');
+  });
 });
